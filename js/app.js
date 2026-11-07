@@ -18,7 +18,7 @@
 
   // 기기가 실제로 어느 버전을 돌고 있는지 확인하려고 남긴다.
   // 앱이 옛 캐시를 쓰고 있으면 이 숫자가 안 올라간다.
-  var BUILD = 'v127';
+  var BUILD = 'v128';
 
   /* ---------------- 화면 ---------------- */
 
@@ -5965,6 +5965,9 @@
   });
   document.addEventListener('visibilitychange', markActivity);
   startClock();
-  renderPick();
-  show('pick');
+  // 문단 읽기 1~3편은 IndexedDB 에 있다. 읽어 온 뒤에 첫 화면을 그린다.
+  Store.loadStoriesIdb(function () {
+    renderPick();
+    show('pick');
+  });
 })();

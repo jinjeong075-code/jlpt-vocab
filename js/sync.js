@@ -234,6 +234,7 @@
 
     var res = { found: false, merged: null, from: '', downAt: 0, upAt: 0 };
     return load().then(function (f) {
+      if (Store.storiesMissing()) throw new Error('문단 읽기 1~3편을 읽지 못해 올리지 않았습니다. 앱을 다시 켜 주세요.');
       return f.set(f.ref(f.db, path()), Store.exportAll());
     }).then(function () {
       res.upAt = Date.now();

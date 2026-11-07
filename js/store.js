@@ -923,19 +923,101 @@
   // PC 앱은 data/stories.js 가 원본이라, 같은 글을 저장소에 또 두면 자리만 먹는다(260만 자,
   // 한도의 절반). 폰 배포본은 내장본이 비어 있으므로 지금까지처럼 전부 저장된다.
   // 올리기는 메모리에 합쳐진 글 전부를 보내므로 폰으로 가는 데는 달라지는 것이 없다.
+  // 1~3편은 IndexedDB 에 둔다(storyIdb). 폰·친구 기기에서 글 260만 자가 localStorage(5MB)의
+  // 절반을 먹어, 진도까지 쌓이면 꽉 차서 저장이 실패했다. 4편은 그대로 localStorage.
+  // IndexedDB 에 써지고 다시 읽어 같은 것을 확인한 뒤에야 localStorage 에서 뺀다.
   function persistStories() {
-    var keep = {}, n = 0;
+    var keep = {}, big = {}, n = 0, nb = 0;
     Object.keys(stories).forEach(function (id) {
       var s = stories[id];
       if (builtinStories[id] != null && builtinStories[id] >= (s.v || 0)) return;
+      if (s.set <= IDB_LAST_SET) { big[id] = s; nb++; }
       keep[id] = s; n++;
     });
+    if (idbState === 'ok' && nb) {
+      idbPut(IDB_STORY, big, function (ok) {
+        if (!ok) return;
+        Object.keys(big).forEach(function (id) { delete keep[id]; });
+        try { localStorage.setItem(IDB_MARK, '1'); } catch (e) {}
+        writeStoriesLS(keep, n - nb);
+      });
+      return;
+    }
+    writeStoriesLS(keep, n);
+  }
+
+  function writeStoriesLS(keep, n) {
     var cur = null;
     try { cur = localStorage.getItem(STORY_KEY); } catch (e) {}
     // 남길 것이 없으면 아예 비운다. 지우는 것은 '바뀜' 으로 치지 않는다(올릴 거리가 아니다).
     if (!n) { try { if (cur) localStorage.removeItem(STORY_KEY); } catch (e) {} return; }
-    if (cur === JSON.stringify(keep)) return;   // 같은 것을 또 쓰면 안 올린 기록이 생긴 척한다
+    var s = JSON.stringify(keep);
+    if (cur === s) return;   // 같은 것을 또 쓰면 안 올린 기록이 생긴 척한다
+    // 1~3편을 IndexedDB 로 덜어내는 것은 글이 바뀐 것이 아니다. 줄어들 때는 '바뀜' 으로 치지 않는다.
+    if (cur && s.length < cur.length) {
+      try { localStorage.setItem(STORY_KEY, s); return; } catch (e) {}
+    }
     write(STORY_KEY, keep);
+  }
+
+  /* ---------- IndexedDB (문단 읽기 1~3편) ---------- */
+  var IDB_NAME = 'jvocab', IDB_OS = 'kv', IDB_STORY = 'stories.v1';
+  var IDB_LAST_SET = 3;
+  var IDB_MARK = 'jvocab.storyIdb.v1';   // 1~3편을 옮긴 적이 있다. 그 뒤로 못 읽으면 글이 빠진 채다
+  var idbState = 'wait';   // wait: 아직 안 읽음 · ok: 씀 · off: 이 기기에서 못 씀(전처럼 localStorage 만)
+
+  function idbOpen(cb) {
+    var done = false;
+    var fin = function (db) { if (done) return; done = true; cb(db); };
+    try {
+      var rq = global.indexedDB.open(IDB_NAME, 1);
+      rq.onupgradeneeded = function () { rq.result.createObjectStore(IDB_OS); };
+      rq.onsuccess = function () { fin(rq.result); };
+      rq.onerror = rq.onblocked = function () { fin(null); };
+    } catch (e) { fin(null); }
+    setTimeout(function () { fin(null); }, 3000);   // 열리지도 실패하지도 않는 브라우저가 있다
+  }
+
+  function idbGet(key, cb) {
+    idbOpen(function (db) {
+      if (!db) return cb(undefined, false);
+      try {
+        var rq = db.transaction(IDB_OS, 'readonly').objectStore(IDB_OS).get(key);
+        rq.onsuccess = function () { cb(rq.result, true); };
+        rq.onerror = function () { cb(undefined, false); };
+      } catch (e) { cb(undefined, false); }
+    });
+  }
+
+  // 쓰고 나서 다시 읽어 같은지 본다. 같을 때만 ok.
+  function idbPut(key, val, cb) {
+    var want = JSON.stringify(val);
+    idbOpen(function (db) {
+      if (!db) return cb(false);
+      try {
+        var tx = db.transaction(IDB_OS, 'readwrite');
+        tx.objectStore(IDB_OS).put(want, key);
+        tx.oncomplete = function () {
+          idbGet(key, function (got, ok) { cb(ok && got === want); });
+        };
+        tx.onerror = tx.onabort = function () { cb(false); };
+      } catch (e) { cb(false); }
+    });
+  }
+
+  // 켤 때 한 번. IndexedDB 의 글을 합치고, localStorage 에 남은 1~3편을 옮긴다.
+  // 끝나면 cb(바뀐 글 수). 못 쓰는 기기면 아무것도 지우지 않는다.
+  function loadStoriesIdb(cb) {
+    if (!global.indexedDB) { idbState = 'off'; return cb(0); }
+    idbGet(IDB_STORY, function (raw, ok) {
+      if (!ok) { idbState = 'off'; return cb(0); }
+      idbState = 'ok';
+      var inc = {};
+      try { inc = raw ? JSON.parse(raw) : {}; } catch (e) { inc = {}; }
+      var n = mergeStories(inc);   // 바뀐 것이 있으면 여기서 persistStories 가 돈다
+      if (!n) persistStories();    // 없어도 localStorage 에 남은 1~3편은 옮긴다
+      cb(n);
+    });
   }
 
   function storyList() {
@@ -1922,6 +2004,11 @@
     examResetProg: examResetProg,
     storySets: storySets,
     getStory: getStory,
+    loadStoriesIdb: loadStoriesIdb,
+    // 옮겨 둔 1~3편을 이번에 못 읽었다. 이대로 올리면 클라우드의 글이 지워진다.
+    storiesMissing: function () {
+      try { return idbState !== 'ok' && !!localStorage.getItem(IDB_MARK); } catch (e) { return false; }
+    },
     isMarked: isMarked,
     isMarkedKey: isMarkedKey,
     toggleMarkKey: toggleMarkKey,
