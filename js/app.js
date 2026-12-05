@@ -18,7 +18,7 @@
 
   // 기기가 실제로 어느 버전을 돌고 있는지 확인하려고 남긴다.
   // 앱이 옛 캐시를 쓰고 있으면 이 숫자가 안 올라간다.
-  var BUILD = 'v128';
+  var BUILD = 'v129';
 
   /* ---------------- 화면 ---------------- */
 
@@ -41,7 +41,7 @@
   // 뒤로가기가 돌아갈 화면. 문법 안에서는 문법 홈으로, 그다음이 첫 화면이다.
   var BACK_TO = {
     home: 'pick', gram: 'pick',
-    day: 'home', study: 'home', result: 'home', time: 'home', browse: 'day', exams: 'home', affix: 'home',
+    day: 'home', study: 'home', result: 'home', time: 'home', browse: 'day', exams: 'home', affix: 'home', affixQuiz: 'affix',
     stories: 'home', story: 'stories', kanji: 'pick',
     gramCh: 'gram', gramStudy: 'gramCh', gramList: 'gram',
     mid: 'pick', midNote: 'mid', midWords: 'mid', midQuiz: 'mid', midSet: 'mid', midResult: 'mid', midBrowse: 'mid', midText: 'mid'
@@ -165,7 +165,7 @@
 
   var VIEW_TITLE = {
     pick: '일본어', home: '단어', gram: '문법', day: '단어', study: '단어', browse: '단어', time: '공부 시간',
-    gramCh: '문법', gramStudy: '문법', gramList: '문법', exams: '시험 기록', affix: '단어',
+    gramCh: '문법', gramStudy: '문법', gramList: '문법', exams: '시험 기록', affix: '단어', affixQuiz: '단어',
     stories: '문단 읽기', story: '문단 읽기', kanji: '한자',
     mid: '시험 대비', midNote: '시험 대비', midWords: '시험 대비', midQuiz: '시험 대비',
     midSet: '시험 대비', midResult: '시험 대비', midBrowse: '시험 대비', midText: '본문 해설'
@@ -2072,6 +2072,225 @@
           : '') +
       '</div>';
     }).join('');
+  }
+
+  /* ---------------- 접두어·접미어 시험 ---------------- */
+  // 빈칸: 예시 단어에서 접두어(접미어) 자리를 비우고 들어갈 것을 고른다. 시험의 단어 형성 문제와 같은 꼴.
+  // 뜻: 접두어(접미어)를 보고 뜻을 고른다.
+  // 학습 기록은 남기지 않는다. 표 자체가 보기 전용이라 한 번 풀고 틀린 것만 다시 푼다.
+  var afqScope = 'pre';
+  var afq = null;   // { mode, qs, idx, pick, wrong, label }
+
+  // 표제의 물결표를 떼고 '・' 로 이어 적은 여러 꼴을 나눈다: '非・不~' → ['非', '不']
+  function afForms(x) {
+    return String(x.word).replace(/[~～〜\s]/g, '').split(/[・\/／、,，]/).filter(Boolean);
+  }
+
+  function afList(kind) {
+    var af = Store.getAffixes();
+    if (!af) return [];
+    return (kind === 'pre' ? af.prefixes : af.suffixes).map(function (x) { return { x: x, kind: kind }; });
+  }
+
+  // 예시 단어에서 이 접사가 붙은 자리를 찾는다. 못 찾은 예시(활용형·가나 표기 등)는 문제로 쓰지 않는다.
+  function afSplit(e, x, kind) {
+    var w = String(e.word), fs = afForms(x);
+    for (var i = 0; i < fs.length; i++) {
+      var f = fs[i];
+      if (w.length <= f.length) continue;
+      if (kind === 'pre' && w.indexOf(f) === 0) return { form: f, rest: w.slice(f.length) };
+      if (kind === 'suf' && w.slice(-f.length) === f) return { form: f, rest: w.slice(0, -f.length) };
+    }
+    return null;
+  }
+
+  function afBlankQ(it, allWords) {
+    var cands = [];
+    it.x.examples.forEach(function (e) {
+      var s = afSplit(e, it.x, it.kind);
+      if (s) cands.push({ e: e, form: s.form, rest: s.rest });
+    });
+    if (!cands.length) return null;
+    var c = cands[Math.floor(Math.random() * cands.length)];
+    // 오답 보기: 같은 쪽(접두어끼리·접미어끼리) 다른 접사. 붙였을 때 실제로 있는 단어가 되면 정답이 둘이 되므로 뺀다.
+    var others = Store.shuffleArr(afList(it.kind).filter(function (o) {
+      var f = afForms(o.x)[0];
+      if (!f || afForms(it.x).indexOf(f) > -1) return false;
+      var made = it.kind === 'pre' ? f + c.rest : c.rest + f;
+      return !allWords[made];
+    }));
+    var seen = {}, opts = [{ label: c.form, x: it.x, ok: true }];
+    seen[c.form] = 1;
+    others.forEach(function (o) {
+      var f = afForms(o.x)[0];
+      if (opts.length < 4 && !seen[f]) { seen[f] = 1; opts.push({ label: f, x: o.x, ok: false }); }
+    });
+    return { type: 'blank', it: it, ex: c.e, rest: c.rest, form: c.form, opts: Store.shuffleArr(opts) };
+  }
+
+  function afMeanQ(it) {
+    var seen = {}, opts = [{ label: it.x.meaning, x: it.x, ok: true }];
+    seen[it.x.meaning] = 1;
+    // 같은 쪽 접사의 뜻을 먼저 보기로 쓴다. 모자라면 반대쪽에서 채운다.
+    var same = Store.shuffleArr(afList(it.kind)), other = Store.shuffleArr(afList(it.kind === 'pre' ? 'suf' : 'pre'));
+    same.concat(other).forEach(function (o) {
+      if (opts.length < 4 && o.x.meaning && !seen[o.x.meaning] && o.x !== it.x) {
+        seen[o.x.meaning] = 1; opts.push({ label: o.x.meaning, x: o.x, ok: false });
+      }
+    });
+    return { type: 'mean', it: it, opts: Store.shuffleArr(opts) };
+  }
+
+  function afqStart(mode, items, label) {
+    if (!items.length) { toast('풀 문제가 없습니다'); return; }
+    var allWords = {};
+    ['pre', 'suf'].forEach(function (k) {
+      afList(k).forEach(function (o) { o.x.examples.forEach(function (e) { allWords[e.word] = 1; }); });
+    });
+    var qs = Store.shuffleArr(items.slice()).map(function (it) {
+      // 빈칸으로 낼 예시가 없는 접사는 뜻 고르기로 바꿔 낸다. 범위 안의 접사는 빠짐없이 한 번씩 나온다.
+      return (mode === 'blank' && afBlankQ(it, allWords)) || afMeanQ(it);
+    });
+    afq = { mode: mode, qs: qs, idx: 0, pick: null, wrong: [], label: label };
+    show('affixQuiz');
+    renderAfq();
+  }
+
+  function afqScopeItems() {
+    return afqScope === 'all' ? afList('pre').concat(afList('suf')) : afList(afqScope);
+  }
+
+  var AFQ_NAME = { blank: '빈칸 채우기', mean: '뜻 고르기' };
+
+  function afHead(x) {
+    return '<span lang="ja">' + esc(x.word) + '</span>' +
+      (x.reading ? ' <span class="af-qr" lang="ja">' + esc(x.reading) + '</span>' : '');
+  }
+
+  function afExHTML(x) {
+    if (!x.examples.length) return '';
+    return '<div class="af-ex">' + x.examples.map(function (e) {
+      return '<span class="af-one">' +
+        '<span class="af-w" lang="ja">' + dictHTML(e.word) + '</span>' +
+        (e.reading ? '<span class="af-r" lang="ja">' + esc(e.reading) + '</span>' : '') +
+        '<span class="af-m">' + esc(e.meaning) + '</span></span>';
+    }).join('') + '</div>';
+  }
+
+  function renderAfq() {
+    if (afq.idx >= afq.qs.length) { renderAfqDone(); return; }
+    var q = afq.qs[afq.idx], done = afq.pick !== null;
+    $('afqFill').style.width = (afq.idx / afq.qs.length * 100) + '%';
+    $('afqCount').textContent = (afq.idx + 1) + ' / ' + afq.qs.length;
+    $('afqLabel').textContent = AFQ_NAME[afq.mode] + ' · ' + afq.label;
+
+    var kindName = q.it.kind === 'pre' ? '접두어' : '접미어';
+    var h = '<div class="card af-q">' +
+      '<div class="card-meta"><span class="badge">' + kindName + '</span>' +
+        '<span class="card-no">' + (q.type === 'blank' ? '（　）에 들어갈 것' : '알맞은 뜻') + '</span></div>';
+
+    if (q.type === 'blank') {
+      var hole = done ? '<span class="af-hole filled">' + esc(q.form) + '</span>' : '<span class="af-hole">（　）</span>';
+      h += '<div class="jp-word af-qw" lang="ja">' +
+        (q.it.kind === 'pre' ? hole + esc(q.rest) : esc(q.rest) + hole) + '</div>';
+      h += '<p class="af-qm">' + esc(q.ex.meaning) +
+        (done && q.ex.reading ? ' · <span lang="ja" class="af-qr">' + esc(q.ex.reading) + '</span>' : '') + '</p>';
+    } else {
+      h += '<div class="jp-word af-qw">' + afHead(q.it.x) + '</div>';
+    }
+
+    h += '<div class="gopts mid-opts">';
+    q.opts.forEach(function (o, i) {
+      var cls = done ? (o.ok ? ' right' : (i === afq.pick ? ' wrong' : '')) : '';
+      // 고른 뒤에는 보기마다 무슨 접사·무슨 뜻인지 같이 보여 준다. 오답 보기도 그 자리에서 익힌다.
+      var why = done ? '<span class="why">' + (q.type === 'blank'
+          ? esc(o.x.word) + (o.x.reading ? ' (' + esc(o.x.reading) + ')' : '') + ' · ' + esc(o.x.meaning)
+          : esc(o.x.word) + (o.x.reading ? ' (' + esc(o.x.reading) + ')' : '')) + '</span>' : '';
+      h += '<button class="gopt mid-opt' + cls + '" data-i="' + i + '">' +
+        '<span class="mid-on">' + MID_NUM[i] + '</span>' +
+        '<span class="mid-ot"' + (q.type === 'blank' ? ' lang="ja"' : '') + '>' + esc(o.label) + why + '</span></button>';
+    });
+    h += '</div>';
+
+    if (done) {
+      h += '<div class="answer-box af-ans">' +
+        '<div class="ans-row"><span class="ans-label">' + kindName + '</span>' +
+          '<span class="ans-value">' + afHead(q.it.x) + ' <span class="af-qm2">' + esc(q.it.x.meaning) + '</span></span></div>' +
+        afExHTML(q.it.x) + '</div>';
+      h += '<button class="next-btn" id="afqNext">' +
+        (afq.idx + 1 < afq.qs.length ? '다음' : '결과 보기') + ' <kbd>Enter</kbd></button>';
+    }
+    h += '</div>';
+
+    $('afqStage').innerHTML = h;
+    $$('#afqStage .gopt').forEach(function (b) {
+      b.addEventListener('click', function () { afqPick(Number(b.dataset.i)); });
+    });
+    if ($('afqNext')) $('afqNext').addEventListener('click', afqNext);
+  }
+
+  function afqPick(i) {
+    if (!afq || afq.pick !== null) return;
+    var q = afq.qs[afq.idx];
+    if (!q || !q.opts[i]) return;
+    afq.pick = i;
+    if (!q.opts[i].ok) afq.wrong.push(q.it);
+    renderAfq();
+  }
+
+  function afqNext() {
+    if (!afq || afq.pick === null) return;
+    afq.idx++; afq.pick = null;
+    renderAfq();
+    window.scrollTo(0, 0);
+  }
+
+  function afqKey(ev) {
+    if (!afq) return;
+    if (afq.idx >= afq.qs.length) return;
+    if (afq.pick === null) {
+      var n = '1234'.indexOf(ev.key);
+      if (n > -1) { ev.preventDefault(); afqPick(n); }
+    } else if (ev.key === 'Enter' || ev.key === ' ' || ev.key === 'ArrowRight') {
+      ev.preventDefault(); afqNext();
+    }
+  }
+
+  function renderAfqDone() {
+    var total = afq.qs.length, wrong = afq.wrong.slice();
+    $('afqFill').style.width = '100%';
+    $('afqCount').textContent = total + ' / ' + total;
+
+    var h = '<div class="card gdone">' +
+      '<div class="gdone-t">' + AFQ_NAME[afq.mode] + ' 끝</div>' +
+      '<div class="gdone-s">' + total + '문제 중 ' + (total - wrong.length) + '개 정답 · ' +
+        Math.round((total - wrong.length) / total * 100) + '점</div></div>';
+
+    if (wrong.length) {
+      h += '<div class="section-head"><h2>틀린 것 ' + wrong.length + '</h2></div>' +
+        '<div class="word-list">' + wrong.map(function (it) {
+          return '<div class="wl-item af-item"><div class="wl-head"><span class="wl-main">' +
+            '<span class="wl-word" lang="ja">' + esc(it.x.word) +
+              (it.x.reading ? '<span class="wl-reading">' + esc(it.x.reading) + '</span>' : '') + '</span>' +
+            '<div class="wl-meaning">' + (it.kind === 'pre' ? '접두어' : '접미어') + ' · ' + esc(it.x.meaning) + '</div>' +
+            '</span></div>' + afExHTML(it.x) + '</div>';
+        }).join('') + '</div>';
+    }
+    h += '<div class="row-btns">' +
+      (wrong.length
+        ? '<button class="big-btn primary" id="afqRetry"><span class="bb-title">틀린 것 다시</span>' +
+          '<span class="bb-sub">' + wrong.length + '개</span></button>'
+        : '') +
+      '<button class="big-btn" id="afqAgain"><span class="bb-title">처음부터 다시</span>' +
+        '<span class="bb-sub">' + total + '개 · 순서 섞어서</span></button>' +
+      '<button class="big-btn" id="afqBack"><span class="bb-title">접두어·접미어 목록</span>' +
+        '<span class="bb-sub">&nbsp;</span></button></div>';
+
+    $('afqStage').innerHTML = h;
+    var mode = afq.mode, label = afq.label, all = afq.qs.map(function (q) { return q.it; });
+    if ($('afqRetry')) $('afqRetry').addEventListener('click', function () { afqStart(mode, wrong, '틀린 것 다시'); });
+    $('afqAgain').addEventListener('click', function () { afqStart(mode, all, label); });
+    $('afqBack').addEventListener('click', function () { goBack(); });
   }
 
   /* ---------------- 문단 읽기 ---------------- */
@@ -5658,6 +5877,16 @@
     });
     $('tabPre').addEventListener('click', function () { affixTab = 'pre'; renderAffix(); });
     $('tabSuf').addEventListener('click', function () { affixTab = 'suf'; renderAffix(); });
+    // 접두어·접미어 시험. 범위를 고르고 두 가지 방식 중 하나로 푼다.
+    $('afqScope').addEventListener('click', function (ev) {
+      var chip = ev.target.closest('.chip');
+      if (!chip) return;
+      afqScope = chip.dataset.s;
+      $$('#afqScope .chip').forEach(function (c) { c.classList.toggle('sel', c === chip); });
+    });
+    var afqScopeName = function () { return { pre: '접두어', suf: '접미어', all: '접두어·접미어' }[afqScope]; };
+    $('afqBlank').addEventListener('click', function () { afqStart('blank', afqScopeItems(), afqScopeName()); });
+    $('afqMean').addEventListener('click', function () { afqStart('mean', afqScopeItems(), afqScopeName()); });
     // 문단 읽기. 홈에서는 Day 목록으로, Day 화면에서는 그 Day 의 글로 바로 간다.
     $('btnStory').addEventListener('click', function () { renderStories(); show('stories'); });
     $('storyGrid').addEventListener('click', function (ev) {
@@ -5883,6 +6112,7 @@
       // 그 칸의 Enter 는 그 칸이 직접 받아 처리한다.
       var t = ev.target;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+      if (view === 'affixQuiz') { afqKey(ev); return; }
       if (view === 'midQuiz') { midKey(ev); return; }
       if (view === 'midBrowse') { midBrowseKey(ev); return; }
       if (view === 'midText') {

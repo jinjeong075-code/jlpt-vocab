@@ -532,11 +532,37 @@
     <h1>접두어·접미어</h1>
     <p class="res-meta" id="affixSub"></p>
   </div>
+  <!-- 시험: 범위를 고르고, 빈칸(예시 단어에 들어갈 것) 또는 뜻 고르기로 푼다. -->
+  <div class="section-head"><h2>시험 보기</h2></div>
+  <div class="chips" id="afqScope">
+    <button class="chip sel" data-s="pre">접두어</button>
+    <button class="chip" data-s="suf">접미어</button>
+    <button class="chip" data-s="all">전체</button>
+  </div>
+  <div class="row-btns">
+    <button class="big-btn primary" id="afqBlank">
+      <span class="bb-title">빈칸 채우기</span>
+      <span class="bb-sub">예시 단어에 들어갈 것 고르기</span>
+    </button>
+    <button class="big-btn" id="afqMean">
+      <span class="bb-title">뜻 고르기</span>
+      <span class="bb-sub">접두어·접미어를 보고 뜻 고르기</span>
+    </button>
+  </div>
   <div class="res-tabs">
     <button class="res-tab sel" id="tabPre">접두어</button>
     <button class="res-tab" id="tabSuf">접미어</button>
   </div>
   <div id="affixList" class="word-list"></div>
+</section>
+
+<!-- ============ 접두어·접미어 시험 ============ -->
+<section id="viewAffixQuiz" class="view">
+  <div class="progress-wrap">
+    <div class="progress-bar"><i id="afqFill"></i></div>
+    <div class="progress-text"><span id="afqCount">0 / 0</span><span id="afqLabel"></span></div>
+  </div>
+  <div id="afqStage"></div>
 </section>
 
 <!-- ============ 문단 읽기 ============ -->

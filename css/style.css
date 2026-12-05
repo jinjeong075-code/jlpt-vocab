@@ -1320,6 +1320,18 @@ button.kb-char:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .af-one .af-r { margin-left: 5px; font-size: 12px; color: var(--accent); }
 .af-one .af-m { margin-left: 6px; color: var(--dim); }
 
+/* ---------- 접두어·접미어 시험 ---------- */
+/* 빈칸 자리는 괄호로 비워 두고, 고른 뒤에는 정답 글자를 강조색으로 채운다. */
+.af-qw { padding: 22px 0 8px; }
+.af-hole { color: var(--dim); }
+.af-hole.filled { color: var(--accent); }
+.af-qr { font-size: .5em; color: var(--accent); font-weight: 500; }
+.af-qm { text-align: center; color: var(--dim); font-size: 14px; margin: 0 0 6px; }
+.af-qm .af-qr { font-size: 13px; }
+.af-qm2 { font-size: 14px; color: var(--dim); font-weight: 400; margin-left: 4px; }
+.af-ans { margin-top: 14px; }
+.af-ans .ans-value .af-qr { font-size: 13px; }
+
 /* ---------- 주의할 단어 별 ---------- */
 /* 꺼진 별은 흐리게 두어 카드를 어지럽히지 않고, 켜진 별만 노랗게 눈에 띈다. */
 .mark-btn {
